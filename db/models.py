@@ -39,6 +39,8 @@ class OffProduct(Base):
     sugars_100g = Column(Float)
     salt_100g = Column(Float)
     sodium_100g = Column(Float)
+    # OFF's `alcohol_100g`, stored as published: % vol, not grams. Ingest converts it.
+    alcohol_vol_pct = Column(Float)
     image_front_url = Column(Text, nullable=True)
     # OFF's `brands` column, comma-separated when a product lists several. Kept raw; the search
     # indexer takes the first entry. This is what lets a client distinguish products whose
@@ -90,6 +92,7 @@ class CiqualFood(Base):
     vitamin_b6_mg = Column(Float)
     vitamin_b12_ug = Column(Float)
     niacin_mg = Column(Float)
+    alcohol_g = Column(Float)            # ethanol
     refreshed_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
@@ -147,6 +150,70 @@ class McCanceFood(Base):
     vitamin_c_mg = Column(Float)
     vitamin_d_ug = Column(Float)
     vitamin_a_ug = Column(Float)
+    alcohol_g = Column(Float)            # ethanol
+    refreshed_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class BlsFood(Base):
+    """Bundeslebensmittelschlüssel 4.0 (Max Rubner-Institut, Germany), CC BY 4.0.
+    Values are per 100 g edible portion.
+
+    The code is a letter (main food group) plus six characters; the sixth character of most groups
+    is the preparation (0 as sold/raw, 3 boiled, 7 grilled, …). It is kept verbatim: interpreting it
+    belongs to the Knowledge scripts that pair raw and cooked entries.
+    """
+
+    __tablename__ = "bls_foods"
+
+    bls_code = Column(String(16), primary_key=True)
+    name_de = Column(Text, nullable=False)
+    name_en = Column(Text)
+    food_group = Column(String(1))
+    energy_kj = Column(Float)
+    energy_kcal = Column(Float)
+    water_g = Column(Float)
+    protein_g = Column(Float)
+    fat_g = Column(Float)
+    carbohydrate_g = Column(Float)   # available carbohydrate (CHO)
+    sugars_g = Column(Float)
+    fibre_g = Column(Float)
+    saturated_fat_g = Column(Float)
+    monounsaturated_fat_g = Column(Float)
+    polyunsaturated_fat_g = Column(Float)
+    cholesterol_mg = Column(Float)
+    sodium_mg = Column(Float)
+    potassium_mg = Column(Float)
+    calcium_mg = Column(Float)
+    magnesium_mg = Column(Float)
+    phosphorus_mg = Column(Float)
+    iron_mg = Column(Float)
+    zinc_mg = Column(Float)
+    vitamin_a_ug = Column(Float)     # retinol equivalents (RE)
+    vitamin_d_ug = Column(Float)
+    vitamin_c_mg = Column(Float)
+    vitamin_b6_mg = Column(Float)    # BLS publishes µg; converted on load
+    vitamin_b12_ug = Column(Float)
+    niacin_mg = Column(Float)
+    alcohol_g = Column(Float)            # ethanol
+    refreshed_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class BlsFoodEx2(Base):
+    """EFSA FoodEx2 code of each BLS 4.0 food, assigned by hand by the Max Rubner-Institut
+    (Zenodo doi 10.5281/zenodo.25248857, v1.0, CC BY 4.0, FoodEx2 MTX catalogue 17.2).
+
+    `foodex2_code` is the full code with its facets (`A003D#F28.A07GL`, white rice boiled);
+    `base_term` is the part before `#` (`A003D`, white rice) and `process` the F28 facet value
+    (`A07GL`, boiling), null for a food described without a process facet.
+    """
+
+    __tablename__ = "bls_foodex2"
+
+    bls_code = Column(String(16), primary_key=True)
+    foodex2_code = Column(Text, nullable=False)
+    base_term = Column(String(16), nullable=False, index=True)
+    process = Column(String(16))
+    foodex2_label = Column(Text)
     refreshed_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
@@ -169,6 +236,7 @@ class UsdaFood(Base):
     carbohydrates_g = Column(Float)
     fiber_g = Column(Float)
     sodium_mg = Column(Float)
+    alcohol_g = Column(Float)            # ethanol
     refreshed_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
@@ -250,6 +318,7 @@ class UsdaSrFood(Base):
     monounsaturated_fat_g = Column(Float)
     polyunsaturated_fat_g = Column(Float)
     cholesterol_mg = Column(Float)
+    alcohol_g = Column(Float)            # ethanol
     refreshed_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
@@ -342,6 +411,178 @@ class EfsaDrvValue(Base):
     refreshed_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
+class EfsaFcdbDataset(Base):
+    """National datasets kept from EFSA's EU Food Composition Database 2026.
+
+    The EFSA tables are a snapshot stored in this repository (`snapshots/efsa_fcdb_2026/`, built by
+    `scripts/build_efsa_fcdb_snapshot.py`); each load replaces them in one transaction. `dataset`
+    is the source slug used everywhere else: ciqual (FR), nevo (NL), matvaretabellen (NO),
+    livsmedelsverket (SE), frida (DK), fineli (FI), isgem (IS), crea (IT). Each national dataset
+    keeps the licence of its provider: see the snapshot README.
+    """
+
+    __tablename__ = "efsa_fcdb_datasets"
+
+    dataset = Column(String(32), primary_key=True)
+    country = Column(Text, nullable=False)
+    name = Column(Text, nullable=False)
+    publication_date = Column(Text)
+    refreshed_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class EfsaFcdbFood(Base):
+    """One food of a national dataset, with its FoodEx2 code and its main nutrients per 100 g.
+
+    `foodex2_code` is the base term EFSA publishes (five characters, no facet: the cooking process
+    is not coded, it only shows in the name). `recipe_id` is set for a food computed from a recipe
+    (its rows are in efsa_fcdb_recipe_ingredients).
+
+    The nutrient columns are a convenience pivot of efsa_fcdb_values, restricted to values given
+    per 100 g of edible portion and converted to the unit in the column name; they use the same
+    names as bls_foods. A nutrient the dataset does not publish for the food stays null: Frida
+    gives no energy at all, Fineli, NEVO and ISGEM no monounsaturated fat, Frida no preformed
+    niacin. Nothing is derived here (no energy from macronutrients, no sodium from salt).
+
+    `density` is not usable as is: the export rounds the Danish densities to whole numbers.
+    """
+
+    __tablename__ = "efsa_fcdb_foods"
+
+    dataset = Column(String(32), primary_key=True)
+    food_code = Column(String(32), primary_key=True)
+    recipe_id = Column(String(32))
+    name_original = Column(Text)
+    name_en = Column(Text)
+    scientific_name = Column(Text)
+    food_group_en = Column(Text)
+    food_group_original = Column(Text)
+    foodex2_code = Column(String(16), index=True)
+    foodex2_label = Column(Text)
+    food_type = Column(Text)             # Aggregated Food | Recipe | Branded Food | Supplement
+    edible_portion_pct = Column(Float)
+    density = Column(Float)              # Frida only, rounded to a whole number by the export
+    physical_state = Column(Text)
+    target_consumer = Column(Text)
+    energy_kcal = Column(Float)
+    water_g = Column(Float)
+    protein_g = Column(Float)
+    fat_g = Column(Float)
+    carbohydrate_g = Column(Float)       # available carbohydrate (CHO)
+    sugars_g = Column(Float)
+    fibre_g = Column(Float)
+    saturated_fat_g = Column(Float)
+    monounsaturated_fat_g = Column(Float)
+    polyunsaturated_fat_g = Column(Float)
+    cholesterol_mg = Column(Float)
+    sodium_mg = Column(Float)
+    potassium_mg = Column(Float)
+    calcium_mg = Column(Float)
+    magnesium_mg = Column(Float)
+    phosphorus_mg = Column(Float)
+    iron_mg = Column(Float)
+    zinc_mg = Column(Float)
+    vitamin_a_ug = Column(Float)         # retinol equivalents (RE)
+    vitamin_d_ug = Column(Float)
+    vitamin_c_mg = Column(Float)
+    vitamin_b6_mg = Column(Float)
+    vitamin_b12_ug = Column(Float)
+    niacin_mg = Column(Float)            # preformed niacin
+    alcohol_g = Column(Float)
+    refreshed_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class EfsaFcdbFoodName(Base):
+    """Names of a food in other languages (Dutch, Norwegian, Swedish, Finnish…) and synonyms."""
+
+    __tablename__ = "efsa_fcdb_food_names"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    dataset = Column(String(32), nullable=False, index=True)
+    food_code = Column(String(32), nullable=False)
+    language = Column(Text)
+    role = Column(Text)                  # Preferred | Synonym | Brand
+    name = Column(Text, nullable=False)
+
+
+class EfsaFcdbComponent(Base):
+    """Components (nutrients) of a dataset: its own code and EFSA's harmonised parameter code."""
+
+    __tablename__ = "efsa_fcdb_components"
+
+    dataset = Column(String(32), primary_key=True)
+    component_code = Column(String(32), primary_key=True)
+    name_en = Column(Text)
+    name_original = Column(Text)
+    efsa_param_code = Column(String(32), index=True)
+    efsa_param_label = Column(Text)
+
+
+class EfsaFcdbValue(Base):
+    """Every published value: one row per (dataset, food, component), verbatim.
+
+    `value` is null for a trace or a value below the detection limit (see `value_type`); `unit`
+    and `matrix_unit` are kept as published ("Milligram/100 gram", "Edible portion").
+    """
+
+    __tablename__ = "efsa_fcdb_values"
+
+    dataset = Column(String(32), primary_key=True)
+    food_code = Column(String(32), primary_key=True)
+    component_code = Column(String(32), primary_key=True)
+    value = Column(Float)
+    unit = Column(Text)
+    matrix_unit = Column(Text)
+    value_type = Column(Text)
+    acquisition_type = Column(Text)
+    method_type = Column(Text)
+    quality = Column(String(4))
+    min_value = Column(Float)
+    max_value = Column(Float)
+
+
+class EfsaFcdbRetentionFactor(Base):
+    """Nutrient retention factor applied to one ingredient of a recipe (Fineli, Matvaretabellen).
+
+    `food_code` is the ingredient, `recipe_id` the recipe (efsa_fcdb_foods.recipe_id) and
+    `retention_factor` the share of the component left after `preparation_method`.
+    """
+
+    __tablename__ = "efsa_fcdb_retention_factors"
+
+    dataset = Column(String(32), primary_key=True)
+    factor_id = Column(String(64), primary_key=True)
+    recipe_id = Column(String(32), index=True)
+    food_code = Column(String(32), index=True)
+    component_code = Column(String(32))
+    preparation_method = Column(Text)
+    retention_factor = Column(Float)
+
+
+class EfsaFcdbRecipeIngredient(Base):
+    """One ingredient of a recipe, with the recipe's yield factors where the dataset gives them.
+
+    `amount` is the ingredient's share of the recipe (`amount_unit`, per 100 g or 100 ml).
+    `weight_yield_factor` is cooked weight / raw weight of the recipe (Livsmedelsverket);
+    `water_yield_factor` and `fat_yield_factor` are the shares of water and fat kept.
+    """
+
+    __tablename__ = "efsa_fcdb_recipe_ingredients"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    dataset = Column(String(32), nullable=False, index=True)
+    ingredient_id = Column(String(64), nullable=False)
+    recipe_id = Column(String(32), nullable=False, index=True)
+    ingredient_food_code = Column(String(32))
+    ingredient_name = Column(Text)
+    ingredient_foodex2 = Column(String(16))
+    amount = Column(Float)
+    amount_unit = Column(Text)
+    preparation_method = Column(Text)
+    weight_yield_factor = Column(Float)
+    water_yield_factor = Column(Float)
+    fat_yield_factor = Column(Float)
+
+
 def init_db(eng=None) -> None:
     import logging
     log = logging.getLogger(__name__)
@@ -350,7 +591,7 @@ def init_db(eng=None) -> None:
 
     # Migrate existing tables: add columns introduced after initial deployment.
     insp = inspect(target)
-    for table_cls in (OffProduct, CiqualFood, McCanceFood, UsdaFood, UsdaFoundationFood, UsdaSrFood, UsdaCookingYield, UsdaSrFoodPortion, EfsaDrvValue):
+    for table_cls in (OffProduct, CiqualFood, McCanceFood, BlsFood, UsdaFood, UsdaFoundationFood, UsdaSrFood, UsdaCookingYield, UsdaSrFoodPortion, EfsaDrvValue, EfsaFcdbFood):
         tname = table_cls.__tablename__
         if insp.has_table(tname):
             existing = {col["name"] for col in insp.get_columns(tname)}

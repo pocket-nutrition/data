@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from db.connection import engine
 from db.models import UsdaSrFood, UsdaSrFoodPortion, init_db
-from loaders.base import BaseLoader
+from loaders.base import BaseLoader, records_without_nan
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ NUTRIENT_MAP: Dict[int, Tuple[str, str, str]] = {
     1292: ("monounsaturated_fat_g",  "Fatty acids, total monounsaturated", "g"),
     1293: ("polyunsaturated_fat_g",  "Fatty acids, total polyunsaturated", "g"),
     1253: ("cholesterol_mg",         "Cholesterol",                   "mg"),
+    1018: ("alcohol_g",              "Alcohol, ethyl",                "g"),
 }
 
 INSPECTION_IDS = [1008, 1003, 1004, 1005, 1093, 1087, 1162]
@@ -92,7 +93,7 @@ def _upsert_batch(conn, batch: List[dict]) -> int:
     for col in nutrient_cols:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
-    rows = df.where(pd.notna(df), None).to_dict("records")
+    rows = records_without_nan(df)
     if not rows:
         return 0
     stmt = insert(UsdaSrFood).values(rows)

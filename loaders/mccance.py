@@ -10,7 +10,7 @@ Workbook structure (all data sheets share this layout):
   Row 3+ — food data
 
 Nutrients are spread across three sheets:
-  1.3 Proximates  → energy, protein, fat, carbs, fibre, cholesterol
+  1.3 Proximates  → energy, protein, fat, carbs, fibre, cholesterol, alcohol
   1.4 Inorganics  → sodium, potassium, calcium, magnesium, …
   1.5 Vitamins    → retinol equivalent, vitamin C/D, …
 
@@ -27,7 +27,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from db.connection import engine
 from db.models import McCanceFood, init_db
-from loaders.base import BaseLoader
+from loaders.base import BaseLoader, records_without_nan
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ FIELD_CANDIDATES: Dict[str, List[List[str]]] = {
     "protein_g":       [["protein (g)"]],
     "fat_g":           [["fat (g)"]],
     "carbohydrate_g":  [["carbohydrate (g)"]],
+    "alcohol_g":       [["alcohol (g)"]],
     # Fibre: "NSP (g)" is preferred; "AOAC fibre (g)" as fallback
     "fibre_g":         [["nsp (g)"], ["nsp"], ["aoac fibre"], ["fibre"], ["fiber"]],
     # Saturated fat: "Satd FA /100g fd (g)" = per 100 g food (not per 100 g FA)
@@ -79,7 +80,7 @@ NUTRIENT_FIELDS = [
     "water_g", "energy_kj", "energy_kcal", "protein_g", "fat_g", "carbohydrate_g",
     "fibre_g", "sodium_mg", "potassium_mg", "calcium_mg", "magnesium_mg",
     "phosphorus_mg", "iron_mg", "zinc_mg", "saturated_fat_g",
-    "cholesterol_mg", "vitamin_c_mg", "vitamin_d_ug", "vitamin_a_ug",
+    "cholesterol_mg", "vitamin_c_mg", "vitamin_d_ug", "vitamin_a_ug", "alcohol_g",
 ]
 
 # Inspection: (label, sheet role, fields to show)
@@ -262,7 +263,7 @@ class McCanceLoader(BaseLoader):
         keep = [c for c in df.columns if c in orm_cols]
         df = df[keep]
 
-        rows = df.where(pd.notna(df), None).to_dict("records")
+        rows = records_without_nan(df)
 
         with engine.connect() as conn:
             stmt = insert(McCanceFood).values(rows)

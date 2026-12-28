@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from db.connection import engine
 from db.models import UsdaFood, init_db
-from loaders.base import BaseLoader
+from loaders.base import BaseLoader, records_without_nan
 
 log = logging.getLogger(__name__)
 
@@ -38,13 +38,14 @@ NUTRIENT_MAP: Dict[int, Tuple[str, str, str]] = {
     1005: ("carbohydrates_g", "Carbohydrate, by difference", "g"),
     1079: ("fiber_g",         "Fiber, total dietary",        "g"),
     1093: ("sodium_mg",       "Sodium, Na",                  "mg"),
+    1018: ("alcohol_g",       "Alcohol, ethyl",              "g"),
 }
 
 # Old USDA nutrient numbers (3-digit) → FDC IDs, for flat JSON formats
 _NUMBER_TO_ID: Dict[str, int] = {
     "208": 1008, "957": 2047,
     "203": 1003, "204": 1004, "205": 1005,
-    "291": 1079, "307": 1093,
+    "291": 1079, "307": 1093, "221": 1018,
 }
 
 # Nutrient IDs included in the unit inspection log
@@ -118,7 +119,7 @@ def _upsert_batch(conn, batch: list[dict]) -> int:
     for col in nutrient_cols:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
-    rows = df.where(pd.notna(df), None).to_dict("records")
+    rows = records_without_nan(df)
     if not rows:
         return 0
     stmt = insert(UsdaFood).values(rows)

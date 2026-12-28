@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from db.connection import engine
 from db.models import UsdaFoundationFood, init_db
-from loaders.base import BaseLoader
+from loaders.base import BaseLoader, records_without_nan
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +57,11 @@ NUTRIENT_MAP: Dict[int, Tuple[str, str, str]] = {
 
 INSPECTION_IDS = [1008, 1003, 1004, 1005, 1093, 1087, 1162]
 
+# Since 2022 most Foundation Foods carry no plain "Energy" (1008): energy is published as
+# "Energy (Atwater Specific Factors)" (2048) and "Energy (Atwater General Factors)" (2047).
+# Specific factors come first: they are what SR Legacy publishes as its plain energy.
+ENERGY_FALLBACK_IDS = (2048, 2047)
+
 CHUNK_SIZE = 500
 
 
@@ -70,6 +75,13 @@ def _extract_nutrients(food_nutrients: List[dict]) -> Dict[str, Optional[float]]
             orm_col = NUTRIENT_MAP[nid][0]
             if orm_col not in result:
                 result[orm_col] = amount
+    if result.get("energy_kcal") is None:
+        by_id = {(fn.get("nutrient") or {}).get("id"): fn.get("amount") for fn in food_nutrients}
+        fallback = next(
+            (by_id[nid] for nid in ENERGY_FALLBACK_IDS if by_id.get(nid) is not None), None
+        )
+        if fallback is not None:
+            result["energy_kcal"] = fallback
     return result
 
 
@@ -90,7 +102,7 @@ def _upsert_batch(conn, batch: List[dict]) -> int:
     for col in nutrient_cols:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
-    rows = df.where(pd.notna(df), None).to_dict("records")
+    rows = records_without_nan(df)
     if not rows:
         return 0
     stmt = insert(UsdaFoundationFood).values(rows)

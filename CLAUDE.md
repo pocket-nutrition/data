@@ -18,6 +18,8 @@ Currently supported sources:
 | USDA Foundation Foods 2024 | `usda_foundation_foods` | ~30 MB JSON ZIP | As released |
 | USDA SR Legacy 2018 | `usda_sr_foods` | ~22 MB JSON ZIP | Static (2018 snapshot) |
 | USDA Cooking Yields | `usda_cooking_yields` | small CSV/JSON | Static |
+| BLS 4.0 (Max Rubner-Institut, Germany) | `bls_foods`, `bls_foodex2` | ~14 MB XLSX in ZIP | On new release |
+| EFSA EU Food Composition Database 2026 | `efsa_fcdb_*` | ~9 MB snapshot in `snapshots/` | On new release |
 | EFSA dietary reference values (DRV Finder) | `efsa_drv_values` | ~1.3 MB JSON | On new EFSA opinion |
 
 ## Architecture

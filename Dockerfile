@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY db/ ./db/
 COPY loaders/ ./loaders/
+COPY snapshots/ ./snapshots/
 COPY main.py .
 
 RUN useradd -r -u 1001 appuser

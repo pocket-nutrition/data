@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 import pandas as pd
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 
 from db.connection import engine
@@ -17,6 +18,21 @@ from db.models import CiqualFood, init_db
 from loaders.base import BaseLoader
 
 log = logging.getLogger(__name__)
+
+# A new Ciqual release withdraws some foods (183 between 2020 and 2025). More than this share
+# missing means a truncated or reshaped file, not a release: nothing is deleted then.
+MAX_WITHDRAWN_SHARE = 0.10
+
+
+def withdrawn_codes(stored: set[int], published: set[int]) -> set[int]:
+    """Stored foods the new file no longer has, or an error when there are too many of them."""
+    withdrawn = stored - published
+    if stored and len(withdrawn) > len(stored) * MAX_WITHDRAWN_SHARE:
+        raise RuntimeError(
+            f"[ciqual] the file lacks {len(withdrawn)} of {len(stored)} stored foods: "
+            "refusing to delete them, check the download"
+        )
+    return withdrawn
 
 CIQUAL_URL = (
     "https://ciqual.anses.fr/cms/sites/default/files/inline-files/"
@@ -57,6 +73,7 @@ COLUMN_MAP = {
     "Vitamine\nB6 (mg\n100 g)":                                  "vitamin_b6_mg",
     "Vitamine\nB12 (µg\n100 g)":                                 "vitamin_b12_ug",
     "Vitamine\nB3 ou PP\nou\nNiacine\n(mg\n100 g)":              "niacin_mg",
+    "Alcool\n(éthanol)\n(g\n100 g)":                              "alcohol_g",
 }
 
 NUTRIENT_COLS = [
@@ -66,6 +83,7 @@ NUTRIENT_COLS = [
     "saturated_fat_g", "monounsaturated_fat_g", "polyunsaturated_fat_g",
     "cholesterol_mg", "potassium_mg", "phosphorus_mg", "zinc_mg",
     "vitamin_a_ug", "vitamin_d_ug", "vitamin_b6_mg", "vitamin_b12_ug", "niacin_mg",
+    "alcohol_g",
 ]
 
 def _parse_french_float(value) -> float | None:
@@ -137,8 +155,13 @@ class CiqualLoader(BaseLoader):
             index_elements=["alim_code"],
             set_={c: stmt.excluded[c] for c in update_cols},
         )
+        published = {int(row["alim_code"]) for row in rows}
         with engine.connect() as conn:
+            stored = set(conn.execute(select(CiqualFood.alim_code)).scalars())
+            withdrawn = withdrawn_codes(stored, published)
             conn.execute(stmt, rows)
+            if withdrawn:
+                conn.execute(delete(CiqualFood).where(CiqualFood.alim_code.in_(withdrawn)))
             conn.commit()
 
-        log.info("[ciqual] upserted %d foods", len(rows))
+        log.info("[ciqual] upserted %d foods, removed %d withdrawn foods", len(rows), len(withdrawn))

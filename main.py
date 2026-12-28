@@ -9,8 +9,11 @@ Usage:
 import argparse
 import logging
 
+from loaders.bls import BlsLoader
+from loaders.bls_foodex2 import BlsFoodEx2Loader
 from loaders.ciqual import CiqualLoader
 from loaders.efsa_drv import EfsaDrvLoader
+from loaders.efsa_fcdb import EfsaFcdbLoader
 from loaders.mccance import McCanceLoader
 from loaders.off import OffLoader
 from loaders.usda import UsdaLoader
@@ -30,6 +33,9 @@ ALL_LOADERS = {
     "usda_sr": UsdaSrLoader,
     "usda_cooking_yields": UsdaCookingYieldsLoader,
     "efsa_drv": EfsaDrvLoader,
+    "bls": BlsLoader,
+    "bls_foodex2": BlsFoodEx2Loader,
+    "efsa_fcdb": EfsaFcdbLoader,
 }
 
 
